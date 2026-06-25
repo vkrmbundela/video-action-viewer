@@ -1,0 +1,697 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Video Action Viewer and JSONL Corrector</title>
+<style>
+  :root{
+    --bg:#080808; --panel:#141414; --line:#262626; --txt:#e9e9e9; --muted:#8a8a8a;
+    --crosshair:#ff2ff2; --clicks:#ffd000; --scroll:#ff7a00; --keys:#a855f7; --accent:#a855f7;
+    --mono:"Consolas","Courier New",monospace;
+  }
+  ::-webkit-scrollbar { width: 8px; height: 8px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+  ::-webkit-scrollbar-thumb { background: #3a3a3a; border-radius: 4px; border: 2px solid var(--bg); }
+  ::-webkit-scrollbar-thumb:hover { background: #555; }
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%}
+  body{background:var(--bg);color:var(--txt);font-family:"Segoe UI",system-ui,Arial,sans-serif;
+       display:flex;flex-direction:column;overflow:hidden}
+
+  /* ============ LANDING / UPLOAD SCREEN ============ */
+  #landing{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;
+           font-family:var(--mono);padding:24px;overflow:auto}
+  #landing h1{font-size:40px;font-weight:700;margin:0 0 16px;letter-spacing:.5px;text-align:center}
+  #landing .sub{color:var(--muted);font-size:14px;margin-bottom:34px;text-align:center}
+  .dropzone{width:min(620px,92vw);border:2px dashed #3a3a3a;border-radius:12px;
+            padding:46px 24px;text-align:center;color:var(--muted);transition:.15s;cursor:pointer}
+  .dropzone:hover{border-color:#4a4a4a}
+  .dropzone.drag{border-color:var(--accent);background:rgba(168,85,247,.07)}
+  .dropzone .plus{font-size:42px;color:#6a6a6a;line-height:1;font-weight:300}
+  .dropzone .big{color:#e9e9e9;font-weight:700;margin-top:16px}
+  .dropzone .small{margin-top:7px;font-size:13px;color:#7a7a7a}
+  .pickers{width:min(620px,92vw)}
+  .pickrow{margin-top:22px}
+  .pickrow .lab{color:var(--muted);font-size:13px;margin-bottom:8px}
+  .pickrow .ctl{display:flex;align-items:center;gap:14px}
+  .choose{background:#2a2a2a;border:1px solid #3a3a3a;color:#eaeaea;padding:9px 16px;border-radius:7px;
+          cursor:pointer;font-family:var(--mono);font-size:13px}
+  .choose:hover{background:#343434}
+  .fname{color:var(--muted);font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .fname.set{color:#cdbdf2}
+  .loadview{display:block;margin:34px auto 6px;background:var(--accent);color:#fff;border:none;
+            padding:12px 30px;border-radius:9px;font-size:14px;font-weight:600;cursor:pointer;
+            font-family:var(--mono);opacity:.5;transition:.15s}
+  .loadview.ready{opacity:1}
+  .loadview.ready:hover{filter:brightness(1.1)}
+  .loadview:not(.ready){cursor:not-allowed}
+
+  /* ============ PLAYER SCREEN ============ */
+  #player{flex:1;display:none;flex-direction:column;min-height:0}
+  .topbar{display:flex;align-items:center;justify-content:space-between;padding:14px 22px}
+  .title{font-size:22px;font-weight:700;letter-spacing:.2px}
+  .top-actions{display:flex;gap:10px}
+  .btn{background:#161616;border:1px solid var(--line);color:var(--txt);padding:9px 16px;border-radius:9px;
+       cursor:pointer;font-size:13px;display:inline-flex;align-items:center;gap:7px;transition:.15s}
+  .btn:hover{background:#202020;border-color:#3a3a3a}
+
+  .stage-wrap{flex:1;display:flex;align-items:center;justify-content:center;padding:0 22px;min-height:0}
+  .stage{position:relative;width:100%;max-width:calc((100vh - 230px) * 16 / 9);aspect-ratio:16/9;
+         background:#000;border-radius:10px;overflow:hidden;border:1px solid #1c1c1c}
+  video{position:absolute;inset:0;width:100%;height:100%;object-fit:fill;background:#000}
+  canvas#overlay{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+
+  .log{position:absolute;left:16px;bottom:16px;width:330px;max-height:34%;overflow:hidden;
+       background:rgba(8,8,8,.62);border:1px solid #222;border-radius:8px;padding:8px 10px;
+       font-family:var(--mono);font-size:11.5px;line-height:1.5;backdrop-filter:blur(2px)}
+  .log .row{display:flex;gap:10px;white-space:nowrap;opacity:.5}
+  .log .row.cur{opacity:1}
+  .log .t{color:#7a7a7a;min-width:54px}
+  .log .a-clickleft,.log .a-clickright,.log .a-clickmiddle{color:var(--clicks)}
+  .log .a-release{color:#6f6f6f}
+  .log .a-scroll{color:var(--scroll)}
+  .log .a-key{color:var(--keys)}
+
+  .status{position:absolute;top:14px;right:14px;min-width:158px;
+          background:rgba(8,8,8,.62);border:1px solid #222;border-radius:8px;padding:8px 10px;
+          font-family:var(--mono);font-size:11.5px;line-height:1.55;backdrop-filter:blur(2px)}
+  .status .srow{display:flex;justify-content:space-between;gap:14px}
+  .status .lbl,.status .muted{color:#7a7a7a}
+  .status .ok{color:#39d353}.status .warn{color:#ffd000}.status .bad{color:#ff5a5a}
+  .status .badge{margin-top:6px;text-align:center;font-weight:700;border-radius:6px;padding:3px 0}
+  .status .badge.ok{color:#39d353;background:rgba(57,211,83,.10)}
+  .status .badge.bad{color:#ff5a5a;background:rgba(255,90,90,.12)}
+
+  .controls{padding:6px 22px 4px}
+  .scrub{width:100%;-webkit-appearance:none;appearance:none;height:4px;border-radius:4px;background:#2a2a2a;outline:none;margin:5px 0 0;display:block}
+  .scrub::-webkit-slider-thumb{-webkit-appearance:none;width:14px;height:14px;border-radius:50%;background:var(--accent);cursor:pointer;box-shadow:0 0 0 3px rgba(168,85,247,.18)}
+  .scrub::-moz-range-thumb{width:14px;height:14px;border:none;border-radius:50%;background:var(--accent);cursor:pointer}
+  .ctl-row{display:flex;align-items:center;gap:14px}
+  .tbtn{width:46px;height:38px;border-radius:9px;background:#161616;border:1px solid var(--line);color:var(--txt);
+        font-size:15px;cursor:pointer;display:flex;align-items:center;justify-content:center}
+  .tbtn:hover{background:#202020}
+  .time{color:#cfcfcf;font-variant-numeric:tabular-nums;font-size:14px;margin-left:4px}
+  .spacer{flex:1}
+  .speeds{display:flex;gap:7px}
+  .sbtn{min-width:46px;height:34px;padding:0 10px;border-radius:8px;background:#141414;border:1px solid var(--line);
+        color:#cfcfcf;font-size:12.5px;cursor:pointer}
+  .sbtn.active{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600}
+
+  .footer{display:flex;align-items:center;justify-content:space-between;padding:10px 22px 16px}
+  .legend{display:flex;gap:22px;font-size:13px;color:#cfcfcf}
+  .legend span{display:inline-flex;align-items:center;gap:8px}
+  .dot{width:10px;height:10px;border-radius:50%}
+  /* legacy sync css removed */
+  .hidden-input{display:none}
+
+  /* player body: video column + checks sidebar */
+  .pbody{flex:1;display:flex;min-height:0}
+  .pmain{flex:1;display:flex;flex-direction:column;min-width:0}
+  .checks{width:300px;flex:none;border-left:1px solid var(--line);display:flex;flex-direction:column;min-height:0}
+  .checks-head{padding:14px 16px 10px;font-weight:700;font-size:16px;display:flex;justify-content:space-between;align-items:baseline}
+  .checks-head #checksCount{color:var(--muted);font-weight:400;font-size:12px}
+  .checks-list{overflow-y:auto;padding:0 8px 16px}
+  .checks-empty{color:#6a6a6a;font-size:12.5px;padding:10px 8px}
+  .chk{display:flex;gap:10px;padding:9px 8px;border-radius:8px;cursor:pointer;align-items:flex-start}
+  .chk:hover{background:#181818}
+  .chk .ic{width:20px;height:20px;border-radius:5px;flex:none;display:flex;align-items:center;justify-content:center;font-size:11px;margin-top:1px;color:#0a0a0a;font-weight:700}
+  .chk .ic-flash{background:#39d353}.chk .ic-key{background:var(--keys)}.chk .ic-scroll{background:var(--scroll)}.chk .ic-gap{background:#ff5a5a}
+  .chk .ct{display:flex;flex-direction:column;gap:1px;min-width:0;flex:1}
+  .chk .ctime{font-family:var(--mono);font-size:11px;color:#8f8f8f}
+  .chk .clabel{font-size:12.5px;color:#dcdcdc;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .chk .sev{align-self:flex-start;font-size:8.5px;font-weight:700;letter-spacing:.3px;padding:1px 5px;border-radius:4px;margin-top:2px}
+  .sev-OK{background:rgba(57,211,83,.16);color:#39d353}
+  .sev-HIGH{background:rgba(255,90,90,.16);color:#ff7a7a}
+  .sev-MED{background:rgba(255,122,0,.16);color:#ffa24d}
+  .sev-WARN{background:rgba(255,209,0,.16);color:#ffd000}
+
+  /* scrubber with event-density ticks */
+  .scrub-wrap{position:relative;margin:8px 0 12px}
+  canvas.ticks{display:block;width:100%;height:13px;border-radius:3px;background:#181818}
+
+  /* fix & export card (top of the checks sidebar) */
+  .fxcard{padding:14px 16px;border-bottom:1px solid var(--line)}
+  .fxhead{font-weight:700;font-size:15px;margin-bottom:10px}
+  .fxrow{display:flex;justify-content:space-between;align-items:center;font-size:12px;color:var(--muted);padding:3px 0}
+  .fxval{font-family:var(--mono);color:#dcdcdc;font-weight:700}
+  .fxval.ok{color:#39d353}.fxval.bad{color:#ff5a5a}
+  .fxsmooth{display:flex;align-items:center;gap:7px;font-size:12px;color:#cfcfcf;margin:11px 0 12px;flex-wrap:wrap}
+  .fxsmooth input[type=checkbox]{width:15px;height:15px;accent-color:var(--accent)}
+  .fxsmooth input[type=number]{width:58px;background:#141414;border:1px solid var(--line);color:var(--txt);border-radius:6px;padding:4px 6px;font-size:12px}
+  .fxbtn{width:100%;background:var(--accent);color:#fff;border:none;border-radius:8px;padding:11px;font-weight:600;font-size:13px;cursor:pointer}
+  .fxbtn:hover{filter:brightness(1.1)}
+  .fxnote{font-size:10.5px;color:#6a6a6a;margin-top:9px;line-height:1.45}
+</style>
+</head>
+<body>
+
+  <!-- ====================== LANDING ====================== -->
+  <div id="landing">
+    <h1>Video Action Viewer and JSONL Corrector</h1>
+    <div class="sub">View the cursor overlay, diagnose recording offsets, and export a fixed + synced JSONL — all in one place</div>
+
+    <div class="dropzone" id="dropzone">
+      <div class="plus">+</div>
+      <div class="big">Drag &amp; drop video + JSONL files here</div>
+      <div class="small">or select them individually below</div>
+    </div>
+
+    <div class="pickers">
+      <div class="pickrow">
+        <div class="lab">Video file (.mp4, .mov, .webm)</div>
+        <div class="ctl">
+          <button class="choose" id="chooseVideo">Choose Video</button>
+          <span class="fname" id="videoName">No file selected</span>
+        </div>
+      </div>
+      <div class="pickrow">
+        <div class="lab">Action log (.jsonl)</div>
+        <div class="ctl">
+          <button class="choose" id="chooseJsonl">Choose JSONL</button>
+          <span class="fname" id="jsonlName">No file selected</span>
+        </div>
+      </div>
+      <button class="loadview" id="loadView">Load &amp; View</button>
+    </div>
+    <div style="margin-top:auto;padding-top:40px;color:#555;font-size:12px;letter-spacing:0.5px">Developed by Vikramaditya Shah Bundela</div>
+  </div>
+
+  <!-- ====================== PLAYER ====================== -->
+  <div id="player">
+    <div class="topbar">
+      <div class="title">Video Action Viewer and JSONL Corrector</div>
+      <div class="top-actions">
+        <button class="btn" id="fsBtn">⛶ Fullscreen</button>
+        <button class="btn" id="loadNewBtn">Load New Files</button>
+      </div>
+    </div>
+
+    <div class="pbody">
+      <div class="pmain">
+        <div class="stage-wrap">
+          <div class="stage" id="stage">
+            <video id="video" playsinline></video>
+            <canvas id="overlay"></canvas>
+            <div class="status" id="status"></div>
+            <div class="log" id="log"></div>
+          </div>
+        </div>
+
+        <div class="controls">
+          <div class="scrub-wrap">
+            <canvas class="ticks" id="ticks" title="event density — clicks / keys / scroll / checks"></canvas>
+            <input type="range" class="scrub" id="scrub" min="0" max="1000" value="0">
+          </div>
+          <div class="ctl-row">
+            <button class="tbtn" id="prevBtn" title="Previous frame">⏮</button>
+            <button class="tbtn" id="playBtn" title="Play / Pause">▶</button>
+            <button class="tbtn" id="nextBtn" title="Next frame">⏭</button>
+            <div class="time"><span id="tCur">0:00</span> / <span id="tDur">0:00</span></div>
+            <div class="spacer"></div>
+            <div class="speeds" id="speeds"></div>
+          </div>
+        </div>
+
+        <div class="footer">
+          <div class="legend">
+            <span><i class="dot" style="background:var(--crosshair)"></i>Crosshair</span>
+            <span><i class="dot" style="background:var(--clicks)"></i>Clicks</span>
+            <span><i class="dot" style="background:var(--scroll)"></i>Scroll</span>
+            <span><i class="dot" style="background:var(--keys)"></i>Keys</span>
+          </div>
+          <!-- sync offset moved to sidebar -->
+        </div>
+      </div>
+
+      <div class="checks" id="checks">
+        <div class="fxcard">
+          <div class="fxhead">⚡ Fix &amp; Export</div>
+          <div class="fxrow"><span>Resolution</span><b class="fxval" id="fxRes">—</b></div>
+          <div class="fxrow"><span>Raw offset</span><b class="fxval" id="fxBefore">—</b></div>
+          <div class="fxrow"><span>After clamp fix</span><b class="fxval ok" id="fxAfter">—</b></div>
+          <div class="fxrow"><span>Clamped points</span><b class="fxval" id="fxClamp">—</b></div>
+          <div class="fxrow"><span>Sync offset</span>
+            <div style="display:flex;gap:6px">
+              <input type="number" id="syncOff" value="0" step="0.05" style="width:60px;background:#141414;border:1px solid var(--line);color:var(--txt);border-radius:6px;padding:4px 6px;font-size:12px;text-align:right" title="Adjust to align overlay with video">
+              <button class="sbtn" id="resetSyncBtn" style="min-width:auto;height:auto;padding:2px 6px" title="Reset Sync">↺</button>
+            </div>
+          </div>
+          <div class="fxrow"><span>Scale Factor</span>
+            <div style="display:flex;gap:6px">
+              <input type="number" id="fxScale" value="1.0" step="0.05" style="width:60px;background:#141414;border:1px solid var(--line);color:var(--txt);border-radius:6px;padding:4px 6px;font-size:12px;text-align:right" title="Scale coordinates to match video bounds">
+              <button class="sbtn" id="resetScaleBtn" style="min-width:auto;height:auto;padding:2px 6px" title="Reset Scale">↺</button>
+            </div>
+          </div>
+          <label class="fxsmooth"><input type="checkbox" id="fxSmooth"> Smooth motion <input type="number" id="fxHz" value="120" min="30" max="480"> Hz</label>
+          <button class="fxbtn" id="fxExport">⬇ Download Fixed JSONL</button>
+          <div class="fxnote">Dial <b>Sync offset</b> until the crosshair sits on the cursor — it bakes as the inverse offset into the exported log.</div>
+        </div>
+        <div class="checks-head">Checks <span id="checksCount"></span></div>
+        <div class="checks-list" id="checksList"><div class="checks-empty">Load a JSONL to see detected events.</div></div>
+        <div style="padding:12px; text-align:center; font-size:11px; color:#555; border-top:1px solid var(--line); margin-top:auto">Developed by Vikramaditya Shah Bundela</div>
+      </div>
+    </div>
+  </div>
+
+  <input type="file" id="videoInput" class="hidden-input" accept="video/*,.mov,.mp4,.webm,.mkv">
+  <input type="file" id="jsonlInput" class="hidden-input" accept=".jsonl,.json,.log">
+
+<script>
+const $ = id => document.getElementById(id);
+const video = $('video'), cv = $('overlay'), ctx = cv.getContext('2d');
+
+// coordinate space of the log (OBS canvas == native video resolution)
+let CANVAS_W = 1920, CANVAS_H = 1080;
+
+// parsed data
+let anchor = null;
+let moves = [], clicks = [], scrolls = [], keys = [], logRows = [], sysEvents = [], checks = [];
+let syncOffset = 0;
+let rawJsonlText = null;   // raw JSONL kept for the Fix & Export pipeline
+
+// pending file selections on the landing screen
+let pendingVideo = null, pendingJsonl = null;
+let currentObjUrl = null;   // track the active blob URL so we can revoke it on reload
+
+// ---------------- view switching ----------------
+function showPlayer(){ $('landing').style.display='none'; $('player').style.display='flex'; resizeCanvas(); }
+function showLanding(){ $('player').style.display='none'; $('landing').style.display='flex'; }
+
+// ---------------- landing: file selection ----------------
+function isVideo(f){ return /\.(mov|mp4|mkv|webm)$/i.test(f.name) || (f.type||'').startsWith('video/'); }
+function isJsonl(f){ return /\.(jsonl|json|log)$/i.test(f.name); }
+
+function setVideo(f){ pendingVideo=f; const el=$('videoName'); el.textContent=f.name; el.classList.add('set'); refreshLoad(); }
+function setJsonl(f){ pendingJsonl=f; const el=$('jsonlName'); el.textContent=f.name; el.classList.add('set'); refreshLoad(); }
+function refreshLoad(){ $('loadView').classList.toggle('ready', !!pendingVideo); }
+
+$('chooseVideo').onclick=()=>$('videoInput').click();
+$('chooseJsonl').onclick=()=>$('jsonlInput').click();
+$('videoInput').onchange=e=>{ if(e.target.files[0]) setVideo(e.target.files[0]); };
+$('jsonlInput').onchange=e=>{ if(e.target.files[0]) setJsonl(e.target.files[0]); };
+
+// drag & drop
+const dz=$('dropzone');
+['dragenter','dragover'].forEach(ev=>dz.addEventListener(ev,e=>{e.preventDefault();dz.classList.add('drag');}));
+['dragleave','drop'].forEach(ev=>dz.addEventListener(ev,e=>{e.preventDefault();dz.classList.remove('drag');}));
+dz.addEventListener('drop',e=>{
+  for(const f of e.dataTransfer.files){ if(isVideo(f)) setVideo(f); else if(isJsonl(f)) setJsonl(f); }
+});
+dz.addEventListener('click',()=>$('videoInput').click());
+
+// Load & View
+$('loadView').onclick=()=>{
+  if(!pendingVideo) return;
+  if(currentObjUrl) URL.revokeObjectURL(currentObjUrl);   // free the previous video
+  currentObjUrl = URL.createObjectURL(pendingVideo);
+  video.src = currentObjUrl;
+  if(pendingJsonl){ pendingJsonl.text().then(t=>{ rawJsonlText=t; parseJSONL(t); }); }
+  showPlayer();
+};
+$('loadNewBtn').onclick=showLanding;
+
+// ---------------- JSONL parsing ----------------
+function parseJSONL(text){
+  anchor=null; moves=[]; clicks=[]; scrolls=[]; keys=[]; logRows=[]; sysEvents=[];
+  const scale = parseFloat($('fxScale') ? $('fxScale').value : 1.0) || 1.0;
+  for (const line of text.split(/\r?\n/)){
+    const s=line.trim(); if(!s) continue;
+    let e; try{ e=JSON.parse(s); }catch{ continue; }
+    if (e.action==='recording_start'){
+      anchor = e.ts_wall;
+      const c=(e.meta&&e.meta.obs_canvas)||''; const m=/(\d+)x(\d+)/i.exec(c);
+      if(m){ CANVAS_W=+m[1]; CANVAS_H=+m[2]; }
+    }
+    if (e.ts_wall==null) continue;
+    if (anchor==null) anchor=e.ts_wall;
+    const t=e.ts_wall-anchor, p=e.position;
+    if (p && p.x!=null && p.y!=null) {
+      p.x = Math.round(p.x / scale);
+      p.y = Math.round(p.y / scale);
+    }
+    if (p && p.x!=null && e.action==='move'){ moves.push({t,x:p.x,y:p.y}); }
+    if (e.device==='mouse' && (e.action==='press'||e.action==='release')){
+      const pressed=e.action==='press';
+      if(p&&p.x!=null) moves.push({t,x:p.x,y:p.y});
+      clicks.push({t,button:e.button,pressed,x:p?p.x:null,y:p?p.y:null});
+      const cls='a-click'+(e.button||'');
+      logRows.push({t,cls:pressed?cls:'a-release',
+        text:`${pressed?'CLICK':'RELEASE'} ${(e.button||'').toUpperCase()}`+(pressed&&p?` (${p.x}, ${p.y})`:'')});
+    }
+    if (e.device==='mouse' && e.action==='scroll'){
+      const d=e.delta||{}; scrolls.push({t,x:p?p.x:null,y:p?p.y:null,dx:d.dx||0,dy:d.dy||0});
+      logRows.push({t,cls:'a-scroll',text:`SCROLL (${d.dx||0}, ${d.dy||0})`});
+    }
+    if (e.device==='keyboard' && (e.action==='press'||e.action==='release')){
+      const k=e.key||{}; const lbl=k.char||k.name||(k.vk?('vk'+k.vk):'?');
+      keys.push({t,pressed:e.action==='press',label:String(lbl)});
+      if(e.action==='press') logRows.push({t,cls:'a-key',text:`KEY  ${lbl}`});
+    }
+    if (e.device==='system'){ sysEvents.push({t, action:e.action}); }
+  }
+  // keep every track time-sorted so the per-frame binary searches below are valid
+  [moves,clicks,scrolls,keys,logRows].forEach(a=>a.sort((x,y)=>x.t-y.t));
+  _logEnd=-2;  // force the log panel to re-render for the new data
+  buildChecks(); renderChecks(); drawTicks(); updateFixPanel();
+  console.log(`parsed: ${moves.length} moves, ${clicks.length} clicks, ${scrolls.length} scrolls, ${keys.length} keys; canvas ${CANVAS_W}x${CANVAS_H}`);
+}
+
+// ---------------- automated checks (our "Spot Checks") ----------------
+// Greedy non-overlapping window scan: emit when >=minCount items fall within `win` seconds.
+function burstScan(times, minCount, win, emit){
+  let i=0;
+  while(i<times.length){
+    let j=i; while(j<times.length && times[j]-times[i]<=win) j++;
+    const n=j-i;
+    if(n>=minCount){ emit(times[i], n, times[j-1]-times[i]); i=j; } else i++;
+  }
+}
+// Per-category caps — keep only the few most notable events, not an exhaustive list.
+const CHECK_CAPS = { key: 8, scroll: 3, gap: 4 };
+function buildChecks(){
+  checks=[];
+  // 1) Sync flash present (the time anchor). Always shown — it's the key QA assertion.
+  const flashOn = sysEvents.find(s=>s.action==='sync_flash_on');
+  if(flashOn) checks.push({t:flashOn.t, type:'flash', sev:'OK',
+    label:`Sync flash at ${fmt(flashOn.t)}${flashOn.t<0.2?' (anchors video t=0)':''}`});
+
+  const collect=(times,minCount,win)=>{ const out=[]; burstScan(times,minCount,win,(t,n,dur)=>out.push({t,n,dur})); return out; };
+
+  // 2) Keyboard bursts (>=5 keys / 2s) — keep the most intense few
+  collect(keys.filter(k=>k.pressed).map(k=>k.t), 5, 2.0)
+    .sort((a,b)=>b.n-a.n).slice(0, CHECK_CAPS.key)
+    .forEach(b=>checks.push({t:b.t, type:'key', sev:'HIGH', label:`Keyboard burst: ${b.n} keys in ${b.dur.toFixed(1)}s`}));
+
+  // 3) Scroll bursts — only heavy ones (>=15 / 2s), keep the most intense few
+  collect(scrolls.map(s=>s.t), 15, 2.0)
+    .sort((a,b)=>b.n-a.n).slice(0, CHECK_CAPS.scroll)
+    .forEach(b=>checks.push({t:b.t, type:'scroll', sev:'MED', label:`Scroll burst: ${b.n} in ${b.dur.toFixed(1)}s`}));
+
+  // 4) Largest sampling gaps (fast motion under-sampled → where even a correct overlay lags)
+  const gaps=[];
+  for(let i=1;i<moves.length;i++){
+    const dt=moves[i].t-moves[i-1].t; if(dt<0.12) continue;
+    const dist=Math.hypot(moves[i].x-moves[i-1].x, moves[i].y-moves[i-1].y);
+    if(dist>100) gaps.push({t:moves[i-1].t, type:'gap', sev:'WARN', dist,
+      label:`Sampling gap: ${Math.round(dist)}px in ${dt.toFixed(2)}s`});
+  }
+  gaps.sort((a,b)=>b.dist-a.dist);
+  checks.push(...gaps.slice(0, CHECK_CAPS.gap));
+
+  checks.sort((a,b)=>a.t-b.t);
+}
+function renderChecks(){
+  const list=$('checksList');
+  if(!checks.length){ list.innerHTML='<div class="checks-empty">No notable events detected.</div>';
+    $('checksCount').textContent=''; return; }
+  const ic={flash:'⚡',key:'⌨',scroll:'↕',gap:'⚠'};
+  list.innerHTML = checks.map((c,i)=>
+    `<div class="chk" data-i="${i}"><div class="ic ic-${c.type}">${ic[c.type]||'•'}</div>`+
+    `<div class="ct"><div class="ctime">${fmtClock(c.t)}</div><div class="clabel">${c.label}</div></div>`+
+    `<div class="sev sev-${c.sev}">${c.sev}</div></div>`).join('');
+  $('checksCount').textContent = `${checks.length} events`;
+  [...list.querySelectorAll('.chk')].forEach(el=>el.onclick=()=>jumpTo(checks[+el.dataset.i].t));
+}
+function jumpTo(t){ video.pause(); video.currentTime=Math.max(0, Math.min(video.duration||1e9, t)); }
+
+// ---------------- scrubber check markers ----------------
+// Clean timeline: only the curated check events as color-coded markers (click to seek),
+// plus a faint click-density ghost at the very bottom for context.
+const TICK_COL={flash:'#39d353',key:'#a855f7',scroll:'#ff7a00',gap:'#ff5a5a'};
+function drawTicks(){
+  const cvT=$('ticks'); if(!cvT) return;
+  const w=cvT.clientWidth, h=cvT.clientHeight; if(!w||!h) return;
+  cvT.width=w; cvT.height=h;
+  const g=cvT.getContext('2d'); g.clearRect(0,0,w,h);
+  const dur = video.duration || (moves.length?moves[moves.length-1].t:0); if(!dur) return;
+  const xOf=t=>Math.round(t/dur*w)+0.5;
+  const band=(t,color,alpha,top)=>{ const x=xOf(t); g.globalAlpha=alpha; g.strokeStyle=color;
+    g.beginPath(); g.moveTo(x,top); g.lineTo(x,h); g.stroke(); };
+  // faint activity texture — where typing/clicking happened (context, not clutter)
+  g.lineWidth=1;
+  for(const k of keys) if(k.pressed) band(k.t, '#a855f7', .15, h*0.55);   // keyboard, lower band
+  for(const c of clicks) if(c.pressed) band(c.t, '#ffd000', .18, h*0.72); // clicks, bottom band
+  // curated check markers — bold, full height, the jump targets
+  g.lineWidth=2;
+  for(const c of checks) band(c.t, TICK_COL[c.type]||'#fff', 1, 0);
+  g.globalAlpha=1;
+}
+
+// ---------------- lookup ----------------
+// last index in a time-sorted array with arr[i].t <= t, or -1
+function idxLE(arr,t){ let lo=0,hi=arr.length-1,ans=-1;
+  while(lo<=hi){ const m=(lo+hi)>>1; if(arr[m].t<=t){ans=m;lo=m+1;} else hi=m-1; } return ans; }
+function cursorAt(t){ const i=idxLE(moves,t); return i<0?null:moves[i]; }
+
+// ---------------- drawing (overlay scaled to displayed video size) ----------------
+function resizeCanvas(){ const r=cv.getBoundingClientRect(); cv.width=Math.round(r.width); cv.height=Math.round(r.height); }
+window.addEventListener('resize', ()=>{ resizeCanvas(); drawTicks(); });
+// Bulletproofing: re-sync the overlay backing store to its rendered
+// size on ANY layout change, not just window resize — so the overlay can never desync.
+if (window.ResizeObserver) { new ResizeObserver(resizeCanvas).observe(cv); }
+function getCss(v){ return getComputedStyle(document.documentElement).getPropertyValue(v).trim(); }
+// theme colors are static CSS vars — read once at startup, not every frame
+const COLORS = { crosshair:getCss('--crosshair'), clicks:getCss('--clicks'), scroll:getCss('--scroll'), keys:getCss('--keys') };
+
+function draw(){
+  requestAnimationFrame(draw);
+  if($('player').style.display==='none') return;
+  const W=cv.width, H=cv.height;
+  ctx.clearRect(0,0,W,H);
+  if(anchor==null) return;
+  const sx=W/CANVAS_W, sy=H/CANVAS_H;          // <-- the alignment fix
+  const t=video.currentTime + syncOffset;
+
+  const mi=idxLE(moves,t);
+  const c = mi<0 ? null : moves[mi];
+  if(c){
+    const x=c.x*sx, y=c.y*sy;
+    ctx.strokeStyle=COLORS.crosshair; ctx.lineWidth=1.4;
+    ctx.beginPath(); ctx.moveTo(x-16,y); ctx.lineTo(x+16,y); ctx.moveTo(x,y-16); ctx.lineTo(x,y+16); ctx.stroke();
+    ctx.beginPath(); ctx.arc(x,y,9,0,7); ctx.stroke();
+  }
+  updateStatus(t, mi);
+
+  // click flashes — walk back only through the ~0.2s window, not all clicks
+  ctx.lineWidth=2; ctx.strokeStyle=COLORS.clicks;
+  for(let i=idxLE(clicks,t); i>=0; i--){
+    const k=clicks[i], age=t-k.t; if(age>0.20) break;
+    if(!k.pressed||k.x==null) continue;
+    ctx.globalAlpha=1-age/0.20;
+    ctx.beginPath(); ctx.arc(k.x*sx,k.y*sy,10+age*120,0,7); ctx.stroke();
+  }
+  ctx.globalAlpha=1;
+
+  ctx.strokeStyle=COLORS.scroll;
+  for(let i=idxLE(scrolls,t); i>=0; i--){
+    const s=scrolls[i], age=t-s.t; if(age>0.22) break;
+    if(s.x==null) continue;
+    ctx.globalAlpha=1-age/0.22;
+    const x=s.x*sx, y=s.y*sy, dir=Math.sign(s.dy)||1;
+    ctx.beginPath(); ctx.moveTo(x,y-14*dir); ctx.lineTo(x-7,y-4*dir); ctx.moveTo(x,y-14*dir); ctx.lineTo(x+7,y-4*dir); ctx.stroke();
+  }
+  ctx.globalAlpha=1;
+
+  const rk=[];
+  const seenKeys = new Set();
+  for(let i=idxLE(keys,t); i>=0; i--){
+    const k=keys[i];
+    if(t-k.t>15) break;
+    if(!seenKeys.has(k.label)){
+      seenKeys.add(k.label);
+      if(k.pressed || (t-k.t<0.4)) rk.push(k);
+    }
+    if(rk.length>=10) break;
+  }
+  if(rk.length){ rk.reverse(); ctx.fillStyle=COLORS.keys; ctx.font='600 18px Consolas, monospace';
+    ctx.fillText(rk.map(k=>k.label).join(' '), 16, H-18); }
+
+  updateLog(t);
+  if(!video.paused) updateTimeUI();
+}
+
+// ---------------- status readout (transparency: shows WHY a gap appears) ----------------
+function updateStatus(t, mi){
+  const el=$('status'); if(!el) return;
+  if(mi<0){ el.innerHTML='<div class="muted">no cursor sample yet</div>'; return; }
+  const m=moves[mi];
+  const age=t-m.t;                              // how stale the drawn position is
+  let drift=0;                                  // est. px the step-position could be behind the real cursor
+  if(mi+1<moves.length){
+    const n=moves[mi+1], span=n.t-m.t;
+    const frac=span>0?Math.min(1,Math.max(0,age/span)):0;
+    drift=Math.hypot(n.x-m.x,n.y-m.y)*frac;
+  }
+  const ageCls = age<0.034?'ok':(age<0.12?'warn':'bad');
+  const gap = drift>15;                          // cursor was moving between samples -> visible lag
+  el.innerHTML =
+    `<div class="srow"><span class="lbl">cursor</span><span>${m.x}, ${m.y}</span></div>`+
+    `<div class="srow"><span class="lbl">sample age</span><span class="${ageCls}">${(age*1000).toFixed(0)} ms</span></div>`+
+    (gap ? `<div class="badge bad">GAP ~${drift.toFixed(0)} px (sampling)</div>`
+         : `<div class="badge ok">ALIGNED</div>`);
+}
+
+// ---------------- log panel ----------------
+let _logEnd=-2;   // index of last shown row; -2 = needs render
+function updateLog(t){
+  const end=idxLE(logRows,t);
+  if(end===_logEnd) return;        // window unchanged -> skip the DOM rebuild
+  _logEnd=end;
+  let html='';
+  for(let i=Math.max(0,end-8);i<=end;i++){ const r=logRows[i];
+    html+=`<div class="row${i===end?' cur':''}"><span class="t">${fmt(r.t)}</span><span class="${r.cls}">${r.text}</span></div>`; }
+  $('log').innerHTML=html;
+}
+
+// ---------------- time + controls ----------------
+function fmt(s){ s=Math.max(0,s); const m=Math.floor(s/60); const sec=(s-m*60); return `${m}:${sec.toFixed(2).padStart(5,'0')}`; }
+function fmtClock(s){ s=Math.max(0,Math.floor(s)); const m=Math.floor(s/60); const ss=String(s%60).padStart(2,'0'); return `${m}:${ss}`; }
+let isScrubbing = false;
+// "down" on the slider; "up" on the WINDOW so releasing off the slider still clears it
+$('scrub').addEventListener('pointerdown', () => isScrubbing = true);
+window.addEventListener('pointerup', () => isScrubbing = false);
+// touch fallback for browsers without Pointer Events
+$('scrub').addEventListener('touchstart', () => isScrubbing = true, {passive: true});
+window.addEventListener('touchend', () => isScrubbing = false);
+
+function updateTimeUI(){ $('tCur').textContent=fmtClock(video.currentTime);
+  if(video.duration && !isScrubbing){ $('scrub').value=Math.round(video.currentTime/video.duration*1000); } }
+video.addEventListener('loadedmetadata',()=>{
+  // match the stage to the real video aspect so it isn't stretched (and the overlay stays square)
+  if(video.videoWidth) $('stage').style.aspectRatio = video.videoWidth+'/'+video.videoHeight;
+  resizeCanvas(); drawTicks(); $('tDur').textContent=fmtClock(video.duration);
+  // a new <video> src resets playbackRate to 1 — re-apply whatever speed is selected
+  const act=document.querySelector('.sbtn.active'); if(act) video.playbackRate=parseFloat(act.textContent);
+  updateFixPanel();
+});
+video.addEventListener('timeupdate',updateTimeUI);
+
+$('playBtn').onclick=()=>{ video.paused?video.play():video.pause(); };
+video.addEventListener('play',()=>$('playBtn').textContent='⏸');
+video.addEventListener('pause',()=>$('playBtn').textContent='▶');
+video.addEventListener('ended',()=>$('playBtn').textContent='▶');
+const FRAME=1/30;
+$('prevBtn').onclick=()=>{ video.pause(); video.currentTime=Math.max(0,video.currentTime-FRAME); };
+$('nextBtn').onclick=()=>{ video.pause(); video.currentTime=Math.min(video.duration||1e9,video.currentTime+FRAME); };
+$('scrub').oninput=e=>{ if(video.duration) video.currentTime=e.target.value/1000*video.duration; };
+// click the marker bar to seek to that point in time
+$('ticks').style.cursor='pointer';
+$('ticks').addEventListener('click', e=>{ const r=e.currentTarget.getBoundingClientRect(); const dur=video.duration;
+  if(dur) video.currentTime=Math.max(0,Math.min(dur,(e.clientX-r.left)/r.width*dur)); });
+
+const SPEEDS=[0.25,0.5,1,1.5,2,3,5]; const sp=$('speeds');
+SPEEDS.forEach(v=>{ const b=document.createElement('button'); b.className='sbtn'+(v===1?' active':''); b.textContent=v+'x';
+  b.onclick=()=>{ video.playbackRate=v; [...sp.children].forEach(c=>c.classList.remove('active')); b.classList.add('active'); };
+  sp.appendChild(b); });
+
+$('syncOff').oninput=e=>{ syncOffset=parseFloat(e.target.value)||0; updateFixPanel(); };
+$('resetSyncBtn').onclick=()=>{ syncOffset=0; $('syncOff').value=0; updateFixPanel(); };
+$('fsBtn').onclick=()=>{ const el=$('stage'); document.fullscreenElement?document.exitFullscreen():el.requestFullscreen(); };
+document.addEventListener('fullscreenchange',resizeCanvas);
+
+document.addEventListener('keydown',e=>{
+  const tag=e.target.tagName;
+  if(tag==='INPUT'||tag==='TEXTAREA'||tag==='SELECT') return;
+  if($('player').style.display==='none') return;
+  // don't let Space both activate a focused button AND toggle play
+  if(e.code==='Space'){ if(tag==='BUTTON') return; e.preventDefault(); $('playBtn').click(); }
+  else if(e.code==='ArrowRight'){ e.preventDefault(); $('nextBtn').click(); }
+  else if(e.code==='ArrowLeft'){ e.preventDefault(); $('prevBtn').click(); }
+});
+
+// ============ FIX & EXPORT  (axe neutralizer + sync bake + motion smoothing) ============
+// exact replica of offset logic: identity (0,0) vs shift-min-to-origin (-minX,-minY);
+// pick whichever lands MORE points in [0,W)x[0,H). Ties keep identity.
+function simulateAxe(xs, ys, W, H){
+  if(!xs.length) return {dx:0,dy:0};
+  let mX=Infinity,mY=Infinity;
+  for(let i=0;i<xs.length;i++){ if(xs[i]<mX)mX=xs[i]; if(ys[i]<mY)mY=ys[i]; }
+  const cands=[[0,0],[-mX,-mY]];
+  const inb=(fx,fy)=>{let c=0;for(let i=0;i<xs.length;i++){const x=xs[i]+fx,y=ys[i]+fy;if(x>=0&&x<W&&y>=0&&y<H)c++;}return c/xs.length;};
+  let best=-1,dx=0,dy=0;
+  for(const [fx,fy] of cands){const v=inb(fx,fy);if(v>best){best=v;dx=fx;dy=fy;}}
+  return {dx,dy};
+}
+// frame bounds: prefer the real video resolution, fall back to obs_canvas
+function fixDims(){ return { W: video.videoWidth||CANVAS_W||1920, H: video.videoHeight||CANVAS_H||1080 }; }
+
+function updateFixPanel(){
+  if(rawJsonlText==null) return;
+  const {W,H}=fixDims();
+  const xs=[],ys=[];
+  const scale = parseFloat($('fxScale').value) || 1.0;
+  for(const line of rawJsonlText.split(/\r?\n/)){
+    const s=line.trim(); if(!s) continue; let o; try{o=JSON.parse(s);}catch{continue;}
+    const p=o.position; if(p&&p.x!=null&&p.y!=null){ xs.push(Math.round(p.x/scale)); ys.push(Math.round(p.y/scale)); }
+  }
+  const before=simulateAxe(xs,ys,W,H);
+  let clamped=0; const cx=new Array(xs.length), cy=new Array(ys.length);
+  for(let i=0;i<xs.length;i++){
+    const nx=xs[i]<0?0:(xs[i]>W-1?W-1:xs[i]), ny=ys[i]<0?0:(ys[i]>H-1?H-1:ys[i]);
+    cx[i]=nx; cy[i]=ny; if(nx!==xs[i]||ny!==ys[i]) clamped++;
+  }
+  const after=simulateAxe(cx,cy,W,H);
+  const f=o=>`(${o.dx>=0?'+':''}${o.dx}, ${o.dy>=0?'+':''}${o.dy})`;
+  const bad=(before.dx||before.dy), stillBad=(after.dx||after.dy);
+  $('fxRes').textContent=W+'×'+H;
+  $('fxBefore').textContent=f(before); $('fxBefore').className='fxval '+(bad?'bad':'ok');
+  $('fxAfter').textContent=f(after)+(stillBad?' !':' ✓'); $('fxAfter').className='fxval '+(stillBad?'bad':'ok');
+  $('fxClamp').textContent=clamped+' pts';
+}
+
+function exportFixed(){
+  if(rawJsonlText==null){ alert('Load a JSONL first.'); return; }
+  const {W,H}=fixDims();
+  const S=parseFloat($('syncOff').value)||0, tsShift=-S;
+  const doSmooth=$('fxSmooth').checked, hz=Math.min(480,Math.max(30,parseInt($('fxHz').value)||120));
+  const TARGET_DT=1/hz, MAX_GAP=0.2, MIN_DISP=2;
+  const events=[];
+  const scale = parseFloat($('fxScale').value) || 1.0;
+  for(const line of rawJsonlText.split(/\r?\n/)){ const s=line.trim(); if(!s) continue; try{events.push(JSON.parse(s));}catch{} }
+  // 1) scale and clamp into frame -> axe() returns (0,0)
+  for(const o of events){ const p=o.position; if(p&&p.x!=null&&p.y!=null){
+    p.x=Math.round(p.x/scale); p.y=Math.round(p.y/scale);
+    p.x=p.x<0?0:(p.x>W-1?W-1:p.x); p.y=p.y<0?0:(p.y>H-1?H-1:p.y); } }
+  // 2) bake sync offset: shift device ts_wall by -S (system events untouched)
+  if(tsShift!==0){ for(const o of events){
+    if((o.device==='mouse'||o.device==='keyboard')&&typeof o.ts_wall==='number'){
+      o.ts_wall+=tsShift; if(o.ts_wall_ms!==undefined)o.ts_wall_ms=o.ts_wall.toFixed(3);
+      if(typeof o.ts_mono==='number')o.ts_mono+=tsShift; } } }
+  // 3) optional: interpolate moves up to hz to cut sampling lag
+  let out=events;
+  if(doSmooth){
+    const mv=events.filter(o=>o.device==='mouse'&&o.action==='move'&&o.position);
+    const interp=[];
+    for(let i=0;i<mv.length-1;i++){
+      const a=mv[i],b=mv[i+1],dt=b.ts_wall-a.ts_wall;
+      if(dt<=TARGET_DT*1.5||dt>MAX_GAP) continue;
+      const x0=a.position.x,y0=a.position.y,x1=b.position.x,y1=b.position.y;
+      if(Math.abs(x1-x0)<MIN_DISP&&Math.abs(y1-y0)<MIN_DISP) continue;
+      const n=Math.floor(dt/TARGET_DT);
+      for(let k=1;k<n;k++){ const fr=k*TARGET_DT/dt; if(fr>=1)break; const t=a.ts_wall+k*TARGET_DT;
+        interp.push({session_id:a.session_id,pid:a.pid,ts_wall:t,ts_wall_ms:t.toFixed(3),
+          ts_mono:(a.ts_mono||0)+k*TARGET_DT,device:'mouse',action:'move',
+          position:{x:Math.round(x0+(x1-x0)*fr),y:Math.round(y0+(y1-y0)*fr)}}); }
+    }
+    out=events.concat(interp);
+  }
+  out=out.slice().sort((p,q)=>p.ts_wall-q.ts_wall);
+  const content=out.map(o=>JSON.stringify(o)).join('\n')+'\n';
+  let base=((pendingJsonl&&pendingJsonl.name)||'actions.jsonl').replace(/\.jsonl$/i,'');
+  const tags=['fixed']; if(S!==0)tags.push('synced'); if(doSmooth)tags.push('smooth');
+  if(scale!==1.0)tags.push('scaled');
+  const blob=new Blob([content],{type:'text/plain;charset=utf-8'}); const url=URL.createObjectURL(blob);
+  const a=document.createElement('a'); a.href=url; a.download=base+'_'+tags.join('_')+'.jsonl';
+  document.body.appendChild(a); a.click(); document.body.removeChild(a); URL.revokeObjectURL(url);
+}
+$('fxExport').onclick=exportFixed;
+$('fxSmooth').onchange=updateFixPanel;
+$('fxHz').oninput=updateFixPanel;
+$('fxScale').oninput=()=>{ if(rawJsonlText) parseJSONL(rawJsonlText); };
+$('resetScaleBtn').onclick=()=>{ $('fxScale').value=1.0; if(rawJsonlText) parseJSONL(rawJsonlText); };
+
+draw();
+</script>
+</body>
+</html>
